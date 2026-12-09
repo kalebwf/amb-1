@@ -1,0 +1,3 @@
+[submodule "vendor/fm1-amb"]
+	path = vendor/fm1-amb
+	url = https://github.com/charlesvestal/fm1-amb
