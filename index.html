@@ -1,0 +1,719 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0
+     AMB-1 for iPhone: a phone-first page for AMB-1's engine (github.com/charlesvestal/fm1-amb, Charles Vestal,
+     MPL-2.0). The engine, its WebAssembly API and the AudioWorklet are upstream's, unchanged; this page is laid
+     out like the FM-1's panel, and borrows the upstream web app's store, audio start-up and garden drawing. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AMB-1">
+<meta name="theme-color" content="#1b1b1a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>AMB-1</title>
+<style>
+/* the device: the FM-1's dark case; its screen in AMB-1's colours (the cover of Ambient 1: Music for Airports) */
+:root {
+  --case: #1b1b1a; --case-2: #262625; --edge: #3a3a38; --label: #a9a79c; --cap: #33332f; --cap-hi: #44443f;
+  --paper: #f6eeb5; --panel: #fffbe0; --g1: #d0dc92; --g2: #c2ce7f; --g3: #9cb16f; --river: #85c3c1; --river2: #549995;
+  --ink: #1d1b02; --amber: #f2b45a; --red: #e8664f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--case); color: #e9e7dc; height: 100%; }
+body { font: 14px/1.3 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-user-select: none; user-select: none;
+       -webkit-touch-callout: none; overscroll-behavior: none; }
+#dev { max-width: 480px; margin: 0 auto; min-height: 100%;
+       padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+       display: flex; flex-direction: column; gap: 8px; }
+.brand { display: flex; align-items: baseline; justify-content: space-between; padding: 0 2px; color: var(--label);
+         font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+.brand b { color: #e9e7dc; font-weight: 600; letter-spacing: .1em; font-size: 13px; }
+button { font: inherit; color: inherit; touch-action: manipulation; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--river); outline-offset: 2px; }
+
+/* the screen */
+#screen { background: var(--paper); color: var(--ink); border-radius: 10px; border: 6px solid #0d0d0c; box-shadow: inset 0 0 0 1px #00000022;
+          overflow: hidden; position: relative; }
+#hdr { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 6px 10px 4px;
+       border-bottom: 1px solid var(--g2); font-size: 13px; }
+#hdr .piece { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hdr .key { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#hdr .st { white-space: nowrap; color: var(--river2); font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+#garden { display: block; width: 100%; aspect-ratio: 1 / 0.8; touch-action: manipulation; }
+#strip { border-top: 1px solid var(--g2); padding: 4px 10px 6px; }
+#strip .rule { display: flex; justify-content: space-between; align-items: center; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+#dots { display: flex; gap: 4px; }
+#dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--g2); }
+#dots i.on { background: var(--river2); }
+#msg { position: absolute; left: 10px; right: 10px; top: 34px; text-align: center; font-size: 13px; pointer-events: none;
+       opacity: 0; transition: opacity .25s; }
+#msg span { background: var(--ink); color: var(--paper); padding: 4px 10px; border-radius: 6px; display: inline-block; }
+#msg.show { opacity: 1; }
+
+/* the four knobs */
+#knobs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.knob { display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: none; padding: 2px 0; }
+.knob .lbl { font-size: 11px; color: var(--label); text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
+.knob svg { width: 100%; max-width: 62px; aspect-ratio: 1; display: block; }
+.knob .val { font-size: 13px; font-variant-numeric: tabular-nums; min-height: 1.3em; white-space: nowrap; }
+.knob.hot .val { color: var(--amber); }
+.knob.off { opacity: .35; }
+
+/* buttons, as the FM-1's: a small label above a dark rubber cap with an LED */
+.row { display: grid; gap: 6px; }
+.btn { position: relative; background: linear-gradient(var(--cap-hi), var(--cap)); border: 1px solid #0c0c0b; border-radius: 8px;
+       min-height: 44px; padding: 4px 4px 3px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+       box-shadow: 0 2px 0 #0c0c0b, inset 0 1px 0 #ffffff14; }
+.btn:active { transform: translateY(1px); box-shadow: 0 1px 0 #0c0c0b; }
+.btn .t { font-size: 10px; letter-spacing: .1em; color: var(--label); text-transform: uppercase; }
+.btn .s { font-size: 13px; color: #f1efe4; white-space: nowrap; }
+.btn .led { position: absolute; top: 5px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: #4a4a44; }
+.btn[aria-pressed="true"] .led { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+.btn.green[aria-pressed="true"] .led { background: #8fdc6f; box-shadow: 0 0 6px #8fdc6f; }
+.btn.blue[aria-pressed="true"] .led { background: var(--river); box-shadow: 0 0 6px var(--river); }
+#pages { grid-template-columns: repeat(7, 1fr); gap: 4px; }
+#pages .btn { min-height: 38px; padding: 2px 0; }
+#pages .btn .s { font-size: 11px; }
+#transport { grid-template-columns: 1.3fr 1fr 1fr 1fr; }
+#sel { grid-template-columns: 1fr 1.6fr 1fr 1fr; }
+
+/* the keys: one octave, piano layout */
+#keys { position: relative; height: 112px; margin-top: 2px; }
+#keys .k { position: absolute; bottom: 0; border-radius: 0 0 7px 7px; border: 1px solid #0c0c0b; display: flex; align-items: flex-end;
+           justify-content: center; padding-bottom: 6px; font-size: 11px; touch-action: manipulation; }
+#keys .w { top: 0; background: linear-gradient(#e9e7de, #d4d1c4); color: #3b3a33; }
+#keys .b { top: 0; height: 60%; background: linear-gradient(#3b3b37, #22221f); color: #c8c6ba; z-index: 2; }
+#keys .k .dot { position: absolute; left: 50%; transform: translateX(-50%); bottom: 26px; width: 9px; height: 9px; border-radius: 50%;
+                background: transparent; border: 1px solid #8884; }
+#keys .k.in .dot { background: var(--river2); border-color: var(--river2); }
+#keys .b.in .dot { background: var(--river); border-color: var(--river); }
+#keys .k.root .dot { background: var(--ink); border-color: var(--ink); box-shadow: 0 0 0 2px var(--river); }
+#keys .b.root .dot { background: var(--paper); border-color: var(--paper); }
+#keys .k.chord { box-shadow: inset 0 -5px 0 var(--g3); }
+#vol { display: flex; align-items: center; gap: 10px; color: var(--label); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+#vol input { flex: 1; accent-color: var(--river2); }
+.foot { color: #77766d; font-size: 11px; text-align: center; line-height: 1.5; }
+.foot a { color: #9c9a8f; }
+
+/* the start: a tap is needed before iOS lets a page make sound */
+#begin { position: fixed; inset: 0; z-index: 10; background: #1b1b1aee; display: flex; flex-direction: column; align-items: center;
+         justify-content: center; gap: 18px; padding: 24px; text-align: center; }
+#begin h1 { margin: 0; font-weight: 300; font-size: 34px; letter-spacing: .1em; }
+#begin p { margin: 0; color: var(--label); max-width: 300px; }
+#go { background: var(--river); color: var(--ink); border: 0; border-radius: 999px; font-size: 18px; padding: 14px 40px; font-weight: 600; }
+#begin[hidden] { display: none; }
+
+/* the help card: hold a button */
+#card { position: fixed; left: 16px; right: 16px; bottom: max(24px, env(safe-area-inset-bottom)); z-index: 9; background: var(--panel); color: var(--ink);
+        border-radius: 10px; padding: 12px 14px; box-shadow: 0 6px 30px #000a; font-size: 14px; display: none; }
+#card.show { display: block; }
+#card b { display: block; text-transform: uppercase; letter-spacing: .06em; font-size: 12px; margin-bottom: 4px; color: var(--river2); }
+</style>
+</head>
+<body>
+<div id="dev">
+  <div class="brand"><b>AMB-1</b><span>generative ambient</span></div>
+
+  <div id="screen">
+    <div id="hdr"><span class="piece" id="hPiece"></span><span class="key" id="hKey"></span><span class="st" id="hState"></span></div>
+    <canvas id="garden" aria-label="The garden"></canvas>
+    <div id="strip"><div class="rule"><span id="pageName"></span><span id="dots"></span></div></div>
+    <div id="msg"><span></span></div>
+  </div>
+
+  <div id="knobs"></div>
+
+  <div class="row" id="pages"></div>
+
+  <div class="row" id="transport">
+    <button class="btn green" id="bPlay" aria-pressed="true" data-help="Play|The garden grows, or rests: the tails ring on."><span class="led"></span><span class="t">Play</span><span class="s" id="playS">Rest</span></button>
+    <button class="btn blue" id="bFreeze" aria-pressed="false" data-help="Rec · Freeze|The chord holds and the reverb rings on forever. Again to thaw."><span class="led"></span><span class="t">Rec</span><span class="s">Freeze</span></button>
+    <button class="btn" id="bNext" data-help="Edit · Next chord|The garden moves to its next chord, on the next bar."><span class="t">Edit</span><span class="s">Next</span></button>
+    <button class="btn" id="bSave" data-help="Save|Saves now (it also saves by itself). Hold 1.5 s: the piece back to its recipe."><span class="t">Save</span><span class="s">Save</span></button>
+  </div>
+
+  <div class="row" id="sel">
+    <button class="btn" id="bPrev" data-help="Presets ◀|The previous piece."><span class="t">Presets</span><span class="s">◀</span></button>
+    <button class="btn" id="bPiece" data-help="The piece|Eight pieces, each a recipe for the whole garden. Tap for the next."><span class="t" id="pieceNum">Piece</span><span class="s" id="pieceS"></span></button>
+    <button class="btn" id="bMode" data-help="Algorithm · Mode|The scale the garden draws on. Tap for the next mode; the keys change it note by note."><span class="t">Mode</span><span class="s" id="modeS"></span></button>
+    <div class="row" style="grid-template-columns:1fr 1fr;gap:4px">
+      <button class="btn" id="bOctDn" data-help="Oct −|The bells an octave down."><span class="t">Oct</span><span class="s">−</span></button>
+      <button class="btn" id="bOctUp" data-help="Oct +|The bells an octave up."><span class="t">Oct</span><span class="s">+</span></button>
+    </div>
+  </div>
+
+  <div id="keys" role="group" aria-label="The scale"></div>
+
+  <div id="vol"><span>Vol</span><input type="range" id="volume" min="0" max="4096" step="16" aria-label="Volume"></div>
+
+  <div class="foot">Hold any button for what it does.<br>
+    AMB-1 by Charles Vestal · <a href="https://github.com/charlesvestal/fm1-amb">source (MPL-2.0)</a> · not affiliated with M-VAVE</div>
+</div>
+
+<div id="begin">
+  <h1>AMB-1</h1>
+  <p>A generative ambient garden. It plays itself: tend it with the knobs and the keys.</p>
+  <button id="go">Begin</button>
+  <p id="beginMsg" style="font-size:12px"></p>
+</div>
+<div id="card" role="status"><b></b><span></span></div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ the engine's names (amb.h)
+const P = { PAD: 0, BELLS: 1, BASS: 2, PULSE: 3, DENSITY: 4, EVOLVE: 5, DRIFT: 6, HITS: 7, ECHO: 8, ETIME: 9, REVERB: 10, SIZE: 11,
+            BRIGHT: 12, SWELL: 13, BTONE: 14, MOTION: 15, TUNE: 16, MIDI: 17, TEMPO: 18, ROOT: 19, MODE: 20, BOCT: 21, PADTONE: 22,
+            BASSOCT: 23, GLIDE: 24, FIFTH: 25, SWING: 26, HATS: 27 };
+const NLOOP = 4, LOOP_MAX = 29;
+const STORE = "amb1-phone-1";
+const K_VOL = 100, K_AWAKE = 101;   // the Setup page's own knobs (the FM-1's MIDI out and Lights mean nothing here)
+// the pages and their knobs, as on the FM-1 (app/ui.c VIEW_KNOB, KNOB_LABEL)
+const PAGES = [
+  ["Garden", "Home", [[P.TEMPO, "Tempo"], [P.EVOLVE, "Evolve"], [P.MOTION, "Motion"], [P.DRIFT, "Drift"]]],
+  ["Pad", "Env", [[P.PAD, "Level"], [P.SWELL, "Swell"], [P.BRIGHT, "Bright"], [P.PADTONE, "Colour"]]],
+  ["Bells", "Arp", [[P.BELLS, "Level"], [P.DENSITY, "Density"], [P.BTONE, "Tone"], [P.BOCT, "Octave"]]],
+  ["Bass", "LFO", [[P.BASS, "Level"], [P.BASSOCT, "Octave"], [P.GLIDE, "Glide"], [P.FIFTH, "Fifth"]]],
+  ["Pulse", "Seq", [[P.PULSE, "Level"], [P.HITS, "Hits"], [P.SWING, "Swing"], [P.HATS, "Hats"]]],
+  ["Space", "FX", [[P.ECHO, "Echo"], [P.ETIME, "Echo time"], [P.REVERB, "Reverb"], [P.SIZE, "Size"]]],
+  ["Setup", "Glo", [[P.ROOT, "Root"], [P.TUNE, "Tune"], [K_VOL, "Volume"], [K_AWAKE, "Awake"]]],
+];
+const HELP = { [P.TEMPO]: "beats a minute", [P.DENSITY]: "notes per bell loop", [P.EVOLVE]: "how often things change and rest",
+  [P.DRIFT]: "how long a chord lasts", [P.HITS]: "pulse hits", [P.ECHO]: "tape echo send", [P.ETIME]: "tape loop length",
+  [P.REVERB]: "plate send", [P.SIZE]: "plate decay, echo feedback", [P.BRIGHT]: "pad filter", [P.SWELL]: "breath length",
+  [P.BTONE]: "round to metallic", [P.MOTION]: "how far it drifts and swells", [P.BASSOCT]: "the bass an octave down or up",
+  [P.GLIDE]: "how slowly the bass slides to its note", [P.FIFTH]: "how often the bass leans on the fifth",
+  [P.SWING]: "the off sixteenths late", [P.HATS]: "dark and long to bright and crisp", [P.PADTONE]: "Rhodes or Voices",
+  [P.BOCT]: "the bells' octave", [P.ROOT]: "the key's root", [P.TUNE]: "fine tuning, in cents", [P.PAD]: "the pad's level",
+  [P.BELLS]: "the bells' level", [P.BASS]: "the bass's level", [P.PULSE]: "the pulse's level",
+  [K_VOL]: "the master volume", [K_AWAKE]: "keep the screen on while it plays" };
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ the page's engine (pure questions)
+let W = null, wasmBytes = null;
+function cstr(ptr) {
+  const m = new Uint8Array(W.memory.buffer);
+  let e = ptr;
+  while (m[e]) e++;
+  return new TextDecoder().decode(m.subarray(ptr, e));
+}
+async function loadWasm() {
+  wasmBytes = await (await fetch("amb.wasm")).arrayBuffer();
+  const stub = new Proxy({}, { get: () => () => 0 });
+  const { instance } = await WebAssembly.instantiate(wasmBytes.slice(0), { env: stub, wasi_snapshot_preview1: stub });
+  W = instance.exports;
+  if (W._initialize) W._initialize();
+}
+const ptext = (p, v) => cstr(W.app_param_text(p, v));
+const plo = (p) => W.app_param_lo(p), phi = (p) => W.app_param_hi(p);
+const note = (n) => cstr(W.app_note_name(n));
+const pieceName = (i) => cstr(W.app_piece_name(i));
+
+// ------------------------------------------------------------------ what is kept (per piece)
+let S = null;            // { piece, slots: [{par, pool}], tune, gain, awake }
+function recipe(i) {
+  return { par: Array.from({ length: W.app_nparams() }, (_, p) => W.app_piece_par(i, p)), pool: W.app_piece_pool(i) };
+}
+function loadStore() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE) || "null");
+    if (s && s.slots && s.slots.length === W.app_npieces() && s.slots.every((x) => x.par.length <= W.app_nparams())) {
+      s.slots.forEach((x, i) => { const r = recipe(i).par; while (x.par.length < r.length) x.par.push(r[x.par.length]); });
+      return s;
+    }
+  } catch { /* none, or unreadable: the recipes */ }
+  return { piece: 0, slots: Array.from({ length: W.app_npieces() }, (_, i) => recipe(i)), tune: 0, gain: 2400, awake: false, page: 0 };
+}
+let saveT = 0;
+function saveNow() { clearTimeout(saveT); try { localStorage.setItem(STORE, JSON.stringify(S)); } catch { /* this session only */ } }
+function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 300); }
+const cur = () => S.slots[S.piece];
+function par(p) {
+  if (p === P.TUNE) return S.tune;
+  if (p === K_VOL) return Math.round(S.gain / 4096 * 100);
+  if (p === K_AWAKE) return S.awake ? 1 : 0;
+  return cur().par[p];
+}
+const lo = (p) => (p === K_VOL || p === K_AWAKE ? 0 : plo(p));
+const hi = (p) => (p === K_VOL ? 100 : p === K_AWAKE ? 1 : phi(p));
+const vtext = (p, v) => (p === K_VOL ? v + "%" : p === K_AWAKE ? (v ? "On" : "Off") : ptext(p, v));
+
+// ------------------------------------------------------------------ the audio (as upstream's web app)
+let ac = null, node = null, queue = [], ready = false, playing = true, frozen = false;
+function send(m) { if (ready) node.port.postMessage(m); else queue.push(m); }
+function sendAll() {
+  for (let p = 0; p < W.app_nparams(); p++) send({ t: "set", p, v: par(p) });
+  send({ t: "set", p: P.MIDI, v: 0 });
+  send({ t: "pool", v: cur().pool });
+}
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+async function begin() {
+  const go = $("go");
+  go.disabled = true;
+  go.textContent = "Starting…";
+  try {
+    // iPhone: the audio session as "playback", so it sounds with the ring/silent switch on silent
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch { /* older iOS */ }
+    ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100, latencyHint: "playback" });
+    await ac.audioWorklet.addModule("worklet.js");
+    node = new AudioWorkletNode(ac, "amb-app", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    node.connect(ac.destination);
+    if (isIOS) keepAlive();
+    const readyP = new Promise((res) => {
+      node.port.onmessage = (e) => {
+        const m = e.data;
+        if (m.t === "ready") res();
+        else if (m.t === "state") { state = m.st; drumPat = m.pat; moving = true; }
+      };
+    });
+    queue = [{ t: "seed", v: (Date.now() & 0xffff) }];
+    sendAll();
+    queue.push({ t: "gain", v: S.gain }, { t: "regrow" }, { t: "play", v: 1 });
+    node.port.postMessage({ t: "load", wasm: wasmBytes.slice(0), queue });
+    queue = [];
+    await readyP;
+    ready = true;
+    await ac.resume();
+    $("begin").hidden = true;
+    setPlaying(true);
+    mediaSession();
+    if (S.awake) wake(true);
+    if (Math.abs(ac.sampleRate - 44100) > 1) msg(`Audio at ${ac.sampleRate} Hz: the pitch will be off.`);
+  } catch (err) {
+    go.disabled = false;
+    go.textContent = "Begin";
+    $("beginMsg").textContent = "No sound: " + (err && err.message || err);
+  }
+}
+// a second of silence, looping: a playing media element keeps the page's audio going with the screen locked
+// and puts AMB-1 on the lock screen (upstream's approach)
+let silent = null;
+function keepAlive() {
+  const n = 8000, b = new ArrayBuffer(44 + 2 * n), v = new DataView(b);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + 2 * n, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 16000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, 2 * n, true);
+  silent = new Audio(URL.createObjectURL(new Blob([b], { type: "audio/wav" })));
+  silent.loop = true;
+  silent.setAttribute("playsinline", "");
+  silent.play().catch(() => {});
+}
+function setPlaying(on) {
+  playing = on;
+  send({ t: "play", v: on ? 1 : 0 });
+  $("bPlay").setAttribute("aria-pressed", on ? "true" : "false");
+  $("playS").textContent = on ? "Rest" : "Grow";
+  if (navigator.mediaSession) navigator.mediaSession.playbackState = on ? "playing" : "paused";
+  header();
+}
+function mediaSession() {
+  if (!navigator.mediaSession || !window.MediaMetadata) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: pieceName(S.piece), artist: "AMB-1", album: "A generative ambient garden" });
+  try {
+    navigator.mediaSession.setActionHandler("play", () => setPlaying(true));
+    navigator.mediaSession.setActionHandler("pause", () => setPlaying(false));
+    navigator.mediaSession.setActionHandler("nexttrack", () => choosePiece((S.piece + 1) % W.app_npieces()));
+    navigator.mediaSession.setActionHandler("previoustrack", () => choosePiece((S.piece + W.app_npieces() - 1) % W.app_npieces()));
+  } catch { /* not every action exists everywhere */ }
+}
+let lock = null;
+async function wake(on) {
+  try {
+    if (on && navigator.wakeLock) lock = await navigator.wakeLock.request("screen");
+    else if (lock) { await lock.release(); lock = null; }
+  } catch { /* refused: the screen sleeps as usual */ }
+}
+document.addEventListener("visibilitychange", () => {
+  send({ t: "vis", v: document.visibilityState === "visible" });
+  if (document.visibilityState === "visible") {
+    if (S && S.awake && !lock) wake(true);
+    if (ac && ac.state !== "running" && playing) ac.resume();
+    if (silent && silent.paused) silent.play().catch(() => {});
+  }
+});
+
+// ------------------------------------------------------------------ changes
+function setPar(p, v) {
+  v = Math.max(lo(p), Math.min(hi(p), Math.round(v)));
+  if (p === K_VOL) { S.gain = Math.round(v / 100 * 4096); send({ t: "gain", v: S.gain }); $("volume").value = S.gain; }
+  else if (p === K_AWAKE) { S.awake = !!v; wake(S.awake); }
+  else {
+    if (p === P.TUNE) S.tune = v; else cur().par[p] = v;
+    send({ t: "set", p, v });
+  }
+  save();
+}
+function setPool(pool) { cur().pool = pool; send({ t: "pool", v: pool }); save(); }
+function poolAbs() { const p = cur().pool, r = par(P.ROOT); return ((p << r) | (p >> (12 - r))) & 0xfff; }
+function modeName() {
+  const m = par(P.MODE);
+  return cur().pool === W.app_mode_pool(m) ? ptext(P.MODE, m) : "Custom";
+}
+let msgT = 0;
+function msg(s) {
+  const el = $("msg");
+  el.firstChild.textContent = s;
+  el.classList.add("show");
+  clearTimeout(msgT);
+  msgT = setTimeout(() => el.classList.remove("show"), 2200);
+}
+function toggleNote(pc) {
+  const rel = (pc - par(P.ROOT) + 12) % 12, p = cur().pool ^ (1 << rel);
+  if (rel === 0) return msg(`${note(pc)} is the root`);
+  let n = 0;
+  for (let i = 0; i < 12; i++) n += (p >> i) & 1;
+  if (n < 3) return msg("Three notes at least");
+  setPool(p);
+  msg(`${note(pc)} ${(p >> rel) & 1 ? "in" : "out"}`);
+  refresh();
+}
+function choosePiece(i) {
+  if (i !== S.piece) {
+    S.piece = i;
+    sendAll();
+    send({ t: "seed", v: (Date.now() & 0xffff) });
+    send({ t: "regrow" });
+    save();
+  }
+  mediaSession();
+  msg(`${i + 1} · ${pieceName(i)}`);
+  refresh();
+}
+function resetPiece() {
+  S.slots[S.piece] = recipe(S.piece);
+  sendAll();
+  send({ t: "regrow" });
+  saveNow();
+  msg(`${pieceName(S.piece)}: back to its recipe`);
+  refresh();
+}
+function nextMode() {
+  const m = (par(P.MODE) + (modeName() === "Custom" ? 0 : 1)) % W.app_nmodes();
+  setPar(P.MODE, m);
+  setPool(W.app_mode_pool(m));
+  msg(ptext(P.MODE, m));
+  refresh();
+}
+
+// ------------------------------------------------------------------ the knobs
+const knobEls = [];
+const ARC = 270, A0 = -135;   // a 270-degree track from 7:30 to 4:30
+function arcPath(a0, a1, r) {
+  const p = (a) => { const t = (a - 90) * Math.PI / 180; return [50 + r * Math.cos(t), 50 + r * Math.sin(t)]; };
+  const [x0, y0] = p(a0), [x1, y1] = p(a1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+function buildKnobs() {
+  const box = $("knobs");
+  for (let i = 0; i < 4; i++) {
+    const el = document.createElement("div");
+    el.className = "knob";
+    el.innerHTML = `<span class="lbl"></span>
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <path class="trk" fill="none" stroke="#3a3a36" stroke-width="7" stroke-linecap="round"/>
+        <path class="fil" fill="none" stroke="#85c3c1" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="50" cy="50" r="30" fill="url(#kg)" stroke="#0c0c0b" stroke-width="1.5"/>
+        <line class="ptr" x1="50" y1="50" x2="50" y2="26" stroke="#f1efe4" stroke-width="4" stroke-linecap="round"/>
+      </svg><span class="val"></span>`;
+    el.querySelector(".trk").setAttribute("d", arcPath(A0, A0 + ARC, 42));
+    if (i === 0) el.querySelector("svg").insertAdjacentHTML("afterbegin",
+      `<defs><radialGradient id="kg" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#55554f"/><stop offset="1" stop-color="#262624"/></radialGradient></defs>`);
+    el.setAttribute("role", "slider");
+    el.tabIndex = 0;
+    box.appendChild(el);
+    knobEls.push(el);
+    // drag up or right to turn it up: the whole range in about 220 px, a switch of few steps a step every 28 px
+    let start = null, lastTap = 0;
+    el.addEventListener("pointerdown", (e) => {
+      const p = knobOf(i);
+      const now = performance.now();
+      if (now - lastTap < 300) { lastTap = 0; setPar(p, defOf(p)); drawKnob(i, true); msg(`${PAGES[S.page][2][i][1]}: ${vtext(p, par(p))}`); return; }
+      lastTap = now;
+      try { el.setPointerCapture(e.pointerId); } catch { /* a pointer the browser no longer tracks */ }
+      start = { x: e.clientX, y: e.clientY, v: par(p) };
+      el.classList.add("hot");
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      const p = knobOf(i), span = hi(p) - lo(p);
+      const d = (start.y - e.clientY) + (e.clientX - start.x) * 0.6;
+      const per = span <= 12 ? 28 : 220 / span;
+      const v = Math.round(start.v + d / per);
+      if (v !== par(p)) { setPar(p, v); drawKnob(i, true); lastTap = 0; }
+    });
+    const end = () => { if (start) { start = null; el.classList.remove("hot"); drawKnob(i); } };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("keydown", (e) => {
+      const p = knobOf(i), d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+      if (d) { e.preventDefault(); setPar(p, par(p) + d); drawKnob(i); }
+    });
+  }
+}
+const knobOf = (i) => PAGES[S.page][2][i][0];
+function defOf(p) {
+  if (p === K_VOL) return Math.round(2400 / 4096 * 100);
+  if (p === K_AWAKE) return 0;
+  if (p === P.TUNE) return 0;
+  return recipe(S.piece).par[p];
+}
+function drawKnob(i, touched) {
+  const el = knobEls[i], [p, label] = PAGES[S.page][2][i], v = par(p), l = lo(p), h = hi(p);
+  const f = h > l ? (v - l) / (h - l) : 0, a = A0 + ARC * f;
+  el.querySelector(".lbl").textContent = label;
+  el.querySelector(".val").textContent = vtext(p, v);
+  const fil = el.querySelector(".fil");
+  if (l < 0) {   // centred values (tune, octaves): fill from the middle
+    const mid = A0 + ARC * (-l / (h - l));
+    fil.setAttribute("d", Math.abs(a - mid) < 0.5 ? "" : arcPath(Math.min(a, mid), Math.max(a, mid), 42));
+  } else fil.setAttribute("d", f > 0.002 ? arcPath(A0, a, 42) : "");
+  el.querySelector(".ptr").setAttribute("transform", `rotate(${a} 50 50)`);
+  el.setAttribute("aria-label", `${label}, ${HELP[p] || ""}`);
+  el.setAttribute("aria-valuetext", vtext(p, v));
+  if (touched) { header(); keys(); dirty = true; }
+}
+function drawKnobs() { for (let i = 0; i < 4; i++) drawKnob(i); }
+
+// ------------------------------------------------------------------ the pages, the keys, the header
+function buildPages() {
+  const box = $("pages");
+  PAGES.forEach(([name, btn], v) => {
+    const b = document.createElement("button");
+    b.className = "btn";
+    b.innerHTML = `<span class="led"></span><span class="t">${btn}</span><span class="s">${name}</span>`;
+    b.dataset.help = `${name}|${PAGES[v][2].map(([p, l]) => `${l}: ${HELP[p]}`).join(" · ")}`;
+    b.onclick = () => { S.page = v; save(); refresh(); };
+    box.appendChild(b);
+  });
+}
+const WHITE = [0, 2, 4, 5, 7, 9, 11], BLACK = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 };   // black key: after which white key
+function buildKeys() {
+  const box = $("keys"), ww = 100 / 7;
+  for (let pc = 0; pc < 12; pc++) {
+    const b = document.createElement("button"), white = WHITE.includes(pc);
+    b.className = "k " + (white ? "w" : "b");
+    if (white) { b.style.left = `calc(${WHITE.indexOf(pc) * ww}% + 1px)`; b.style.width = `calc(${ww}% - 2px)`; }
+    else { b.style.left = `${(BLACK[pc] + 1) * ww - ww * 0.32}%`; b.style.width = `${ww * 0.64}%`; }
+    b.innerHTML = `<span class="dot"></span><span class="nm"></span>`;
+    b.onclick = () => toggleNote(pc);
+    box.appendChild(b);
+  }
+}
+function keys() {
+  const ap = poolAbs(), root = par(P.ROOT);
+  let chord = 0;
+  if (state) for (let i = 0; i < 4; i++) chord |= 1 << (state[4 + i] % 12);
+  [...$("keys").children].forEach((b, pc) => {
+    const inS = (ap >> pc) & 1;
+    b.classList.toggle("in", !!inS);
+    b.classList.toggle("root", pc === root);
+    b.classList.toggle("chord", !!((chord >> pc) & 1) && ready);
+    b.querySelector(".nm").textContent = note(pc);
+    b.setAttribute("aria-pressed", inS ? "true" : "false");
+    b.setAttribute("aria-label", `${note(pc)}${pc === root ? ", the root" : ""}`);
+  });
+}
+function header() {
+  $("hPiece").textContent = `${S.piece + 1} ${pieceName(S.piece)}`;
+  $("hKey").textContent = `${note(par(P.ROOT))} ${modeName()} · ${par(P.TEMPO)}`;
+  $("hState").textContent = !ready ? "" : frozen ? "Frozen" : playing ? "Growing" : "Resting";
+  $("pieceS").textContent = pieceName(S.piece);
+  $("pieceNum").textContent = `Piece ${S.piece + 1}/${W.app_npieces()}`;
+  $("modeS").textContent = modeName();
+}
+function refresh() {
+  const pg = PAGES[S.page];
+  $("pageName").textContent = pg[0];
+  $("dots").innerHTML = PAGES.map((_, v) => `<i class="${v === S.page ? "on" : ""}"></i>`).join("");
+  [...$("pages").children].forEach((b, v) => b.setAttribute("aria-pressed", v === S.page ? "true" : "false"));
+  drawKnobs();
+  header();
+  keys();
+  $("volume").value = S.gain;
+  dirty = true;
+}
+
+// ------------------------------------------------------------------ the garden (after upstream's ring)
+let state = null, drumPat = [0, 0, 0], dirty = true, lastChord = "";
+const cv = $("garden"), g = cv.getContext("2d");
+const C = { paper: "#f6eeb5", g1: "#d0dc92", g2: "#c2ce7f", g3: "#9cb16f", river: "#85c3c1", river2: "#549995", ink: "#1d1b02" };
+const FONT = '-apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif';
+let geom = null;
+function size() {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  cv.width = Math.round(r.width * d);
+  cv.height = Math.round(r.height * d);
+  const R = Math.min(cv.width * 0.31, cv.height * 0.43);
+  geom = { d, w: cv.width, h: cv.height, cx: R * 1.14, cy: cv.height * 0.5, R };
+  dirty = true;
+}
+const at = (r, i, n) => { const a = (i / n) * Math.PI * 2; return [geom.cx + Math.sin(a) * r, geom.cy - Math.cos(a) * r]; };
+function disc(x, y, r, c) { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+function ring(x, y, r, c, lw) { g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke(); }
+function draw() {
+  if (!geom || !W) return;
+  const { cx, cy, R, w, h, d } = geom, st = state;
+  g.clearRect(0, 0, w, h);
+  const on = st ? st[0] > 0 : false, fr = st ? st[1] > 0 : false;
+  // the way to the next chord, round the outside
+  ring(cx, cy, R * 1.06, C.g1, 2 * d);
+  if (st && !fr && st[12] > 0) {
+    g.strokeStyle = C.river2; g.lineWidth = 2 * d;
+    g.beginPath(); g.arc(cx, cy, R * 1.06, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * st[12]); g.stroke();
+  }
+  if (fr) ring(cx, cy, R * 1.0, C.river, 3 * d);
+  // the four bell loops: steps, notes, playheads
+  const LR = [0.6, 0.7, 0.8, 0.9];
+  for (let l = 0; l < NLOOP; l++) {
+    const len = W.app_loop_len(l), r = R * LR[l], pos = st ? st[17 + l] : -1, glow = st ? st[21 + l] : 0;
+    for (let s = 0; s < len; s++) {
+      const [x, y] = at(r, s, len), has = st ? st[32 + l * LOOP_MAX + s] >= 0 : false;
+      if (has) disc(x, y, R * (s === pos && on ? 0.024 + 0.02 * glow : 0.022), s === pos && on && glow > 0.2 ? C.river2 : C.river);
+      else disc(x, y, R * 0.007, C.g3);
+    }
+    if (on && pos >= 0) { const [x, y] = at(r, pos, len); ring(x, y, R * 0.034, C.ink, 1 * d); }
+  }
+  // the scale: twelve notes, C at the top; in the scale green, the chord deep green, the root circled
+  const ap = poolAbs(), root = par(P.ROOT);
+  let chord = 0;
+  if (st) for (let i = 0; i < 4; i++) chord |= 1 << (st[4 + i] % 12);
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = `${Math.round(R * 0.06)}px ${FONT}`;
+  for (let i = 0; i < 12; i++) {
+    const [x, y] = at(R * 0.42, i, 12), inS = (ap >> i) & 1, ch = (chord >> i) & 1, rr = R * 0.068;
+    if (inS) disc(x, y, rr, ch ? C.g3 : C.g2);
+    if (i === root) ring(x, y, rr + 3 * d, C.ink, 1 * d);
+    else if (!inS) ring(x, y, rr * 0.8, C.g3, 1 * d);
+    g.fillStyle = C.ink;
+    g.fillText(note(i), x, y + 0.5 * d);
+  }
+  // the chord's name in the middle
+  if (st) {
+    g.fillStyle = C.ink;
+    g.font = `300 ${Math.round(R * 0.15)}px ${FONT}`;
+    g.fillText(cstr(W.app_chord_name(st[2], st[4], st[5], st[6], st[7])), cx, cy);
+  }
+  // at the right: the pad's four voices and the bass as bars, then the three pulse rings
+  const x0 = w * 0.84, bw = w * 0.022, top = h * 0.1, bh = h * 0.34;
+  g.font = `${Math.round(10 * d)}px ${FONT}`;
+  for (let i = 0; i < 5; i++) {
+    const x = x0 - bw * 3.9 + i * bw * 1.6, amp = st ? (i < 4 ? st[8 + i] : st[14]) : 0, c = i < 4 ? C.g3 : C.ink;
+    g.fillStyle = C.g1; g.fillRect(x, top, bw, bh);
+    const a = Math.max(0, Math.min(1, amp * (i < 4 ? 1.6 : 2)));
+    g.fillStyle = c; g.fillRect(x, top + bh * (1 - a), bw, bh * a);
+  }
+  g.fillStyle = C.ink;
+  g.fillText("pad · bass", x0 + w * 0.0, top + bh + 11 * d);
+  const pr = Math.min(w * 0.04, h * 0.055);
+  for (let k = 0; k < 3; k++) {
+    const n = W.app_drum_n(k), px = x0 - pr * 0.6 + (k - 1) * pr * 2.5, py = h * 0.76, pos = st ? st[25 + k] : -1, rest = st && st[31] > 0;
+    for (let s = 0; s < n; s++) {
+      const a = (s / n) * Math.PI * 2, x = px + Math.sin(a) * pr, y = py - Math.cos(a) * pr, hit = (drumPat[k] >> s) & 1, now = on && s === pos;
+      if (hit) disc(x, y, pr * (now ? 0.2 : 0.14), rest ? C.g1 : now ? C.ink : C.g3);
+      else disc(x, y, pr * (now ? 0.1 : 0.05), now ? C.ink : C.g3);
+    }
+  }
+  g.fillStyle = C.ink;
+  g.fillText(st && st[31] > 0 ? "pulse resting" : "pulse", x0, h * 0.76 + pr + 13 * d);
+  // the chord changed: the keys show it
+  if (st) {
+    const c = `${st[4]},${st[5]},${st[6]},${st[7]}`;
+    if (c !== lastChord) { lastChord = c; keys(); }
+  }
+}
+let moving = false;
+function tick() {
+  if (dirty || moving) { dirty = moving = false; draw(); }
+  requestAnimationFrame(tick);
+}
+cv.addEventListener("click", (e) => {   // a note on the ring: in or out of the scale; elsewhere: nothing
+  if (!geom) return;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * geom.d, y = (e.clientY - r.top) * geom.d;
+  let best = -1, bd = geom.R * 0.14;
+  for (let i = 0; i < 12; i++) {
+    const [nx, ny] = at(geom.R * 0.42, i, 12), dist = Math.hypot(nx - x, ny - y);
+    if (dist < bd) { bd = dist; best = i; }
+  }
+  if (best >= 0) toggleNote(best);
+});
+
+// ------------------------------------------------------------------ hold a button: what it does
+function helpCards() {
+  let t = 0, shown = false;
+  const card = $("card");
+  document.addEventListener("pointerdown", (e) => {
+    const b = e.target.closest("[data-help]");
+    if (!b) return;
+    shown = false;
+    clearTimeout(t);
+    t = setTimeout(() => {
+      if (b.id === "bSave") return;   // SAVE held: its own meaning
+      const [ttl, txt] = b.dataset.help.split("|");
+      card.querySelector("b").textContent = ttl;
+      card.querySelector("span").textContent = txt;
+      card.classList.add("show");
+      shown = true;
+    }, 650);
+  });
+  const up = () => { clearTimeout(t); card.classList.remove("show"); };
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", up);
+  // a held button does not also click
+  document.addEventListener("click", (e) => { if (shown && e.target.closest("[data-help]")) { e.stopPropagation(); e.preventDefault(); shown = false; } }, true);
+}
+
+// ------------------------------------------------------------------ start
+(async function main() {
+  if ("serviceWorker" in navigator) {
+    // a new build took over: load it, unless the garden is already playing (it is used the next time)
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !ready) location.reload(); });
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+  await loadWasm();
+  S = loadStore();
+  if (typeof S.gain !== "number") S.gain = 2400;
+  if (typeof S.page !== "number") S.page = 0;
+  buildKnobs();
+  buildPages();
+  buildKeys();
+  refresh();
+  size();
+  new ResizeObserver(size).observe(cv);
+  requestAnimationFrame(tick);
+  helpCards();
+  $("go").onclick = begin;
+  $("bPlay").onclick = () => setPlaying(!playing);
+  $("bFreeze").onclick = (e) => {
+    if (!ready) return;
+    frozen = !frozen;
+    send({ t: "freeze", v: frozen ? 1 : 0 });
+    e.currentTarget.setAttribute("aria-pressed", frozen ? "true" : "false");
+    msg(frozen ? "Frozen: the chord holds" : "Thawed");
+    header();
+  };
+  $("bNext").onclick = () => { send({ t: "next" }); msg(playing ? "Next chord, on the bar" : "Next chord"); };
+  $("bPrev").onclick = () => choosePiece((S.piece + W.app_npieces() - 1) % W.app_npieces());
+  $("bPiece").onclick = () => choosePiece((S.piece + 1) % W.app_npieces());
+  $("bMode").onclick = nextMode;
+  const oct = (dv) => { setPar(P.BOCT, par(P.BOCT) + dv); refresh(); msg(`Bells octave ${ptext(P.BOCT, par(P.BOCT))}`); };
+  $("bOctDn").onclick = () => oct(-1);
+  $("bOctUp").onclick = () => oct(1);
+  // SAVE: a tap saves; held 1.5 s, the piece goes back to its recipe
+  let saveHold = 0, held = false;
+  $("bSave").addEventListener("pointerdown", () => { held = false; saveHold = setTimeout(() => { held = true; resetPiece(); }, 1500); });
+  const saveUp = () => clearTimeout(saveHold);
+  $("bSave").addEventListener("pointerup", saveUp);
+  $("bSave").addEventListener("pointercancel", saveUp);
+  $("bSave").onclick = () => { if (held) { held = false; return; } saveNow(); msg("Saved"); };
+  $("volume").oninput = (e) => { S.gain = +e.target.value; send({ t: "gain", v: S.gain }); save(); if (S.page === 6) drawKnobs(); };
+  window.addEventListener("pagehide", saveNow);
+})();
+</script>
+</body>
+</html>

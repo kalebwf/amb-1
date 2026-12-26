@@ -1,0 +1,15 @@
+{
+  "name": "AMB-1",
+  "short_name": "AMB-1",
+  "description": "A generative ambient garden: AMB-1's engine (by Charles Vestal) on the phone.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1b1b1a",
+  "theme_color": "#1b1b1a",
+  "icons": [
+    {"src": "icon-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
